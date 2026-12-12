@@ -236,12 +236,12 @@ async function shiftPage(ctx, id) {
   id = Number(id);
   const s = await api.getShift(id);
   const mine = s.contractor_id === S.user.id;
-  const canApply = !mine && s.status === 'open' && !s.my_status;
+  const canApply = !mine && s.status === 'open' && !s.my_status && s.applications_open !== false;
   ctx.render(`${pageHead('Смена', `<span class="row">${canApply ? `<button class="bm ${s.saved ? 'on' : ''}" data-act="bm" aria-label="В избранное">${ICON.fav}</button>` : ''}<button class="iconbtn" data-act="rep" aria-label="Пожаловаться">⚑</button></span>`)}<div class="card">${shiftCardBody(s, true)}</div>
     <div class="card click row" data-act="contractor"><div>${avatar(s.contractor.avatar, s.contractor.name)}</div><div class="grow"><b>${esc(s.contractor.company || s.contractor.name)}</b><div class="sm">${stars(s.contractor.rating, s.contractor.reviews)} · ${s.contractor.shifts_done} ${plural(s.contractor.shifts_done, 'смена', 'смены', 'смен')}</div></div>›</div>
     ${s.lat != null ? `<div id="map" style="height:200px;border-radius:16px;overflow:hidden;margin:10px 0 4px"></div><a class="g sm" href="${routeLink(s.lat, s.lng)}" target="_blank" rel="noopener" data-act="route">🧭 Маршрут в Яндекс Картах</a>` : ''}
     ${s.my_status ? `<div class="card row sp"><span>Ваш отклик</span>${statusTag(s.my_status)}</div>${s.my_status === 'accepted' ? `<button class="btn pri block" data-act="team">Перейти в команду</button><div style="height:8px"></div>` : ''}<button class="btn block" data-act="dm">💬 Написать подрядчику</button>` : ''}
-    ${canApply ? `${applyNote()}<button class="btn pri block" data-act="apply" style="padding:16px">Откликнуться</button><div style="height:8px"></div><button class="btn block ghost" data-act="ask">💬 Задать вопрос подрядчику</button>` : (!s.my_status && !mine ? `<p class="mut" style="text-align:center">${s.status === 'full' ? 'Все места заняты' : 'Смена закрыта'}</p>` : '')}`);
+    ${canApply ? `${applyNote()}<button class="btn pri block" data-act="apply" style="padding:16px">Откликнуться</button><div style="height:8px"></div><button class="btn block ghost" data-act="ask">💬 Задать вопрос подрядчику</button>` : (!s.my_status && !mine ? `<p class="mut" style="text-align:center">${s.status === 'full' ? 'Все места заняты' : s.status === 'open' ? 'Время для отклика уже прошло' : 'Смена закрыта'}</p>` : '')}`);
   if (s.lat != null) {
     let m = null; ctx.cleanup = () => m && m.remove();
     createMap(document.getElementById('map'), { center: [s.lat, s.lng], zoom: 15, geolocate: false })

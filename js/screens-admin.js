@@ -108,7 +108,7 @@ async function shiftsSection(ctx, body) {
   const draw = () => {
     const l = all.filter(F.find((x) => x[0] === f)[2]).filter(match);
     document.getElementById('alist').innerHTML = list(l.map((s) => row({ act: 'shift', id: s.id, title: `<span class="clamp2">${esc(shiftText(s))}</span>`,
-      sub: `${esc(dateLabel(s.date))} · ${esc(payLabel(s))} · ${esc(s.contractor?.company || s.contractor?.name || '')}`, right: s.hidden ? '<span class="tag r">скрыта</span>' : statusTag(s.status) })), q ? 'Ничего не нашли' : 'Пусто');
+      sub: `${esc(dateLabel(s.date))} · ${esc(payLabel(s))} · откликов ${s.application_count ?? 0} · пропусков ${s.skip_count ?? 0} · ${esc(s.contractor?.company || s.contractor?.name || '')}`, right: s.hidden ? '<span class="tag r">скрыта</span>' : statusTag(s.status) })), q ? 'Ничего не нашли' : 'Пусто');
     document.getElementById('achips').innerHTML = chips(F.map(([k, t, fn]) => [k, t, all.filter(fn).length]), f);
   };
   body.innerHTML = `${search('Текст, адрес, подрядчик или номер')}<div id="achips"></div><div id="alist"></div>`;
@@ -118,7 +118,7 @@ async function shiftsSection(ctx, body) {
   ctx.acts.shift = (el) => {
     const s = all.find((x) => x.id === Number(el.dataset.id)); if (!s) return;
     const sh = sheet(`<div class="row sp" style="gap:10px;align-items:flex-start"><h3 class="sh-full" style="margin:0">${esc(shiftText(s))}</h3>${s.hidden ? '<span class="tag r">скрыта</span>' : statusTag(s.status)}</div>
-      <div class="akv"><span>Подрядчик</span><b>${esc(s.contractor?.company || s.contractor?.name || '')}</b><span>Когда</span><b>${esc(dateLabel(s.date))} · ${esc(timeRange(s))}</b><span>Оплата</span><b>${esc(payLabel(s))} · ${esc(payoutLabel(s))}</b><span>Адрес</span><b>${esc(s.address)}</b><span>Люди</span><b>${s.accepted_count} из ${s.people}</b><span>Номер</span><b>${s.id}</b></div>
+      <div class="akv"><span>Подрядчик</span><b>${esc(s.contractor?.company || s.contractor?.name || '')}</b><span>Когда</span><b>${esc(dateLabel(s.date))} · ${esc(timeRange(s))}</b><span>Оплата</span><b>${esc(payLabel(s))} · ${esc(payoutLabel(s))}</b><span>Адрес</span><b>${esc(s.address)}</b><span>Люди</span><b>${s.accepted_count} из ${s.people}</b><span>Отклики</span><b>${s.application_count ?? 0}</b><span>Скипы</span><b>${s.skip_count ?? 0}</b><span>Номер</span><b>${s.id}</b></div>
       <div class="aacts"><button class="btn block ${s.hidden ? 'pri' : 'danger'}" data-a="hide">${s.hidden ? 'Снова показать в ленте' : 'Скрыть объявление'}</button><button class="btn block" data-a="open">Открыть смену</button></div>`);
     sh.el.onclick = async (e) => {
       const b = e.target.closest('[data-a]'); if (!b) return;

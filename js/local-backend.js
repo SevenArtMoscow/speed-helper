@@ -75,6 +75,16 @@ function workerView(uidv, full) {
 
 // как на сервере (миграции 009 и 025): часы для почасовой оплаты, заголовок из начала описания, проверка срока выплаты
 const shiftHours = (s) => { if (s.until_done) return 8; const [a, b] = [s.start, s.end].map((t) => { const [x, y] = String(t).split(':'); return +x * 60 + +y; }); return Math.max(1, ((b - a + 1440) % 1440) / 60); };
+// Отклики доступны только в течение двух часов после начала смены (московское время, окно может перейти через полночь).
+const mskStamp = (date, time) => Date.parse(`${date}T${time}:00+03:00`);
+const shiftFeedOpen = (s) => { const started = mskStamp(s.date, s.start); return !Number.isNaN(started) && started + 2 * 60 * 60e3 > now(); };
+const shiftEnded = (s) => {
+  if (s.until_done) { const next = mskStamp(s.date, '00:00') + 864e5; return Number.isNaN(next) || next <= now(); }
+  const start = mskStamp(s.date, s.start); let end = mskStamp(s.date, s.end);
+  if (Number.isNaN(start) || Number.isNaN(end)) return true;
+  if (end <= start) end += 864e5;
+  return end <= now();
+};
 const titleFrom = (d) => { const t = String(d || '').replace(/\s+/g, ' ').trim(); if (t.length <= 60) return t; const cut = t.slice(0, 58).replace(/\s+\S*$/, '').replace(/[\s,.;:\-–—]+$/, ''); return (cut || t.slice(0, 58)) + '…'; };
 function payoutCheck(kind, pd, s) {
   if (!kind) fail('invalid', 'Выберите срок выплаты');
@@ -89,6 +99,7 @@ function payoutCheck(kind, pd, s) {
 function shiftView(s, me, origin) {
   const v = { pay_type: 'shift', until_done: false, payout_kind: null, payout_date: null, completed_at: null, ...s, contractor: contractorView(s.contractor_id), accepted_count: acceptedCount(s.id), category_name: (db.categories.find((c) => c.id === s.category_id) || {}).name };
   v.total = v.pay_type === 'hour' ? Math.round(v.pay * shiftHours(v)) : v.pay;
+  v.applications_open = shiftFeedOpen(s); v.ended = shiftEnded(s);
   if (origin && s.lat != null) v.distance_km = dist(origin.lat, origin.lng, s.lat, s.lng);
   if (me) { const a = db.applications.find((x) => x.shift_id === s.id && x.worker_id === me); v.my_status = a ? a.status : null; v.my_application_id = a ? a.id : null; }
   return v;
@@ -230,7 +241,7 @@ const API = {
     const skipped = new Set(db.skips.filter((s) => s.user_id === me).map((s) => s.shift_id));
     const applied = new Set(db.applications.filter((a) => a.worker_id === me).map((a) => a.shift_id));
     const saved = new Set((db.shiftFavs || []).filter((x) => x.user_id === me).map((x) => x.shift_id));
-    let list = db.shifts.filter((s) => s.status === 'open' && !s.hidden && s.contractor_id !== me && s.date >= t && !applied.has(s.id) && (f.include_skipped || !skipped.has(s.id)) && (f.include_saved || !saved.has(s.id)));
+    let list = db.shifts.filter((s) => s.status === 'open' && !s.hidden && s.contractor_id !== me && !shiftEnded(s) && shiftFeedOpen(s) && !applied.has(s.id) && (f.include_skipped || !skipped.has(s.id)) && (f.include_saved || !saved.has(s.id)));
     if (f.date === 'today') list = list.filter((s) => s.date === t);
     else if (f.date === 'tomorrow') list = list.filter((s) => s.date === addDays(t, 1));
     else if (f.date === 'weekend') list = list.filter((s) => isWeekend(s.date));
@@ -248,16 +259,16 @@ const API = {
   // «В избранное» на карточке смены (как shift_favs на сервере)
   toggleShiftFav(me, sid) { actor(me); shiftOr404(sid); db.shiftFavs = db.shiftFavs || []; const i = db.shiftFavs.findIndex((f) => f.user_id === me && f.shift_id === sid); if (i >= 0) { db.shiftFavs.splice(i, 1); return false; } db.shiftFavs.push({ user_id: me, shift_id: sid, at: now() }); return true; },
   savedShifts(me) {
-    actor(me); const t = todayISO();
+    actor(me);
     return (db.shiftFavs || []).filter((f) => f.user_id === me).sort((a, b) => b.at - a.at).map((f) => db.shifts.find((s) => s.id === f.shift_id))
-      .filter((s) => s && s.status === 'open' && !s.hidden && s.date >= t && !db.applications.some((a) => a.shift_id === s.id && a.worker_id === me)).map((s) => ({ ...shiftView(s, me, null), saved: true }));
+      .filter((s) => s && s.status === 'open' && !s.hidden && !shiftEnded(s) && shiftFeedOpen(s) && !db.applications.some((a) => a.shift_id === s.id && a.worker_id === me)).map((s) => ({ ...shiftView(s, me, null), saved: true }));
   },
   skip(me, sid) { actor(me); if (!db.skips.find((s) => s.user_id === me && s.shift_id === sid)) db.skips.push({ user_id: me, shift_id: sid, at: now() }); return true; },
   unskip(me, sid) { actor(me); db.skips = db.skips.filter((s) => !(s.user_id === me && s.shift_id === sid)); return true; },
   mySkips(me) {
-    actor(me); const t = todayISO();
+    actor(me);
     return db.skips.filter((k) => k.user_id === me).sort((a, b) => b.at - a.at).map((k) => ({ k, s: db.shifts.find((x) => x.id === k.shift_id) }))
-      .filter(({ s }) => s && s.status === 'open' && !s.hidden && s.date >= t && !db.applications.some((a) => a.shift_id === s.id && a.worker_id === me))
+      .filter(({ s }) => s && s.status === 'open' && !s.hidden && !shiftEnded(s) && shiftFeedOpen(s) && !db.applications.some((a) => a.shift_id === s.id && a.worker_id === me))
       .map(({ k, s }) => ({ ...shiftView(s, me, null), skipped_at: k.at }));
   },
   unskipAll(me) { actor(me); const n = db.skips.filter((s) => s.user_id === me).length; db.skips = db.skips.filter((s) => s.user_id !== me); return n; },
@@ -271,6 +282,8 @@ const API = {
     if (ex) return { ...ex, duplicate: true };
     if (s.contractor_id === me) fail('own_shift', 'Нельзя откликнуться на свою смену');
     if (s.status !== 'open' || s.hidden) fail('closed', 'Смена уже закрыта');
+    if (!shiftFeedOpen(s)) fail('closed', 'Время для отклика на смену уже прошло');
+    if (shiftEnded(s)) fail('closed', 'Время смены уже прошло');
     const a = { id: id(), shift_id: sid, worker_id: me, status: 'pending', created_at: now(), updated_at: now() };
     db.applications.push(a);
     notify(s.contractor_id, 'new_application', `Новый отклик: ${db.workers[me].name} — «${s.title}»`, `#/c/shift/${sid}`);
@@ -312,7 +325,7 @@ const API = {
   favorites(me, kind) { // kind: 'contractor' | 'worker'
     actor(me);
     const ids = db.favorites.filter((f) => f.user_id === me).map((f) => f.target_id);
-    return kind === 'worker' ? ids.filter((i) => db.workers[i] && workerVisible(me, i)).map((i) => workerView(i)) : ids.filter((i) => db.contractors[i]).map((i) => ({ ...contractorView(i), open_shifts: db.shifts.filter((s) => s.contractor_id === i && s.status === 'open' && !s.hidden && s.date >= todayISO()).length }));
+    return kind === 'worker' ? ids.filter((i) => db.workers[i] && workerVisible(me, i)).map((i) => workerView(i)) : ids.filter((i) => db.contractors[i]).map((i) => ({ ...contractorView(i), open_shifts: db.shifts.filter((s) => s.contractor_id === i && s.status === 'open' && !s.hidden && !shiftEnded(s) && shiftFeedOpen(s)).length }));
   },
   favIds(me) { return db.favorites.filter((f) => f.user_id === me).map((f) => f.target_id); },
   searchContractors(me, q) {
@@ -323,7 +336,7 @@ const API = {
   },
   contractorPage(me, cid) {
     actor(me);
-    const open = db.shifts.filter((s) => s.contractor_id === cid && s.status === 'open' && !s.hidden && s.date >= todayISO());
+    const open = db.shifts.filter((s) => s.contractor_id === cid && s.status === 'open' && !s.hidden && !shiftEnded(s) && shiftFeedOpen(s));
     const done = db.shifts.filter((s) => s.contractor_id === cid && s.status === 'completed' && !s.hidden).sort((a, b) => (b.date + b.start).localeCompare(a.date + a.start));
     return { contractor: contractorView(cid), active_count: open.length, completed_count: done.length, completed: done.slice(0, 30).map((s) => shiftView(s, me, null)),
       shifts: open.map((s) => shiftView(s, me, null)),
@@ -618,7 +631,7 @@ const API = {
   adminUsers(me) { admin(me); return db.users.map((u) => ({ ...u, name: (db.workers[u.id] || db.contractors[u.id] || {}).name || u.first_name, verified: !!db.contractors[u.id]?.verified })).reverse(); },
   adminBlock(me, userId, blocked) { admin(me); const u = db.users.find((x) => x.id === userId); if (!u) fail('not_found'); if (u.is_admin) fail('forbidden'); u.blocked = !!blocked; audit(me, 'user.block', { userId, blocked }); return u; },
   adminVerify(me, cid, v) { admin(me); if (!db.contractors[cid]) fail('not_found'); db.contractors[cid].verified = !!v; audit(me, 'contractor.verify', { cid, v }); return true; },
-  adminShifts(me) { admin(me); return db.shifts.map((s) => shiftView(s, null, null)).reverse(); },
+  adminShifts(me) { admin(me); return db.shifts.map((s) => ({ ...shiftView(s, null, null), application_count: db.applications.filter((a) => a.shift_id === s.id).length, skip_count: db.skips.filter((k) => k.shift_id === s.id).length })).reverse(); },
   adminHideShift(me, sid, hidden) { admin(me); const s = shiftOr404(sid); s.hidden = !!hidden; audit(me, 'shift.hide', { sid, hidden }); return true; },
   adminReports(me) { admin(me); return db.reports.map((r) => ({ ...r, reporter_name: (db.workers[r.reporter] || db.contractors[r.reporter] || {}).name })).reverse(); },
   adminResolveReport(me, rid, status) { admin(me); const r = db.reports.find((x) => x.id === rid); if (!r) fail('not_found'); r.status = status; audit(me, 'report.' + status, { rid }); return r; },

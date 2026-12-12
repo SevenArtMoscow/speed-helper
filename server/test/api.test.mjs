@@ -313,6 +313,21 @@ test('API: полный сценарий', { timeout: 180000 }, async (t) => {
   await ok('QA: прошедшая смена не в ленте', W3.call('feed', {}), (b) => !b.items.some((x) => x.id === ES.id));
   await no('QA: отклик на прошедшую смену', W3.call('apply', ES.id), 'closed');
   await ok('QA: прошедшая смена не на странице подрядчика', W3.call('contractorPage', C.id), (b) => !b.shifts.some((x) => x.id === ES.id));
+  const winShift = async (title, ago) => {
+    const s = await ok('WIN: создать ' + title, C.call('createShift', { ...sp, title, date: day(2), start: '10:00', end: '18:00' }, key()));
+    await db.query("update shifts set date = (localtimestamp - $2::interval)::date, start_time = (localtimestamp - $2::interval)::time, end_time = ((localtimestamp - $2::interval) + interval '8 hours')::time, until_done = false where id = $1", [s.id, ago]);
+    return s;
+  };
+  const OPEN = await winShift('ещё в ленте', '90 minutes');
+  const CLOSED = await winShift('уже не в ленте', '3 hours');
+  await ok('WIN: через 1.5 ч смена в ленте', W3.call('feed', { limit: 200 }), (b) => b.items.some((x) => x.id === OPEN.id && x.applications_open === true));
+  await ok('WIN: через 3 ч смены нет в ленте', W3.call('feed', { limit: 200 }), (b) => !b.items.some((x) => x.id === CLOSED.id));
+  await ok('WIN: карточка после 2 часов без кнопки отклика', W3.call('getShift', CLOSED.id), (b) => b.applications_open === false && b.status === 'open');
+  await no('WIN: отклик после 2 часов', W3.call('apply', CLOSED.id), 'closed');
+  await ok('WIN: отклик в пределах 2 часов', W3.call('apply', OPEN.id));
+  await ok('WIN: пропуск', W2.call('skip', CLOSED.id));
+  await ok('WIN: админка считает отклики и пропуски', A.call('adminShifts'), (b) => { const open = b.find((x) => x.id === OPEN.id), closed = b.find((x) => x.id === CLOSED.id); return open && open.application_count >= 1 && closed && closed.skip_count >= 1; });
+  await ok('WIN: у подрядчика смена остаётся', C.call('myShifts'), (b) => b.some((x) => x.id === CLOSED.id));
   // отмена отклика убирает уведомление подрядчику
   await ok('QA: apply W3→S3', W3.call('apply', S3.id));
   await ok('QA: уведомление об отклике есть', C2.call('notifications'), (b) => b.some((n) => n.type === 'new_application' && /Олег/.test(n.text) && n.link === '#/c/shift/' + S3.id));
