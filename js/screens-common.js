@@ -315,22 +315,26 @@ const ROLE_LABEL = { owner: 'Подрядчик', senior: 'Админ чата',
 // canProfiles — можно ли открыть анкету автора: в общем чате смены анкеты исполнителей видят только подрядчик и админ чата с правом на отклики
 async function chatView(ctx, scope, head, { canPin = false, extraTop = '', readOnly = '', placeholder = 'Сообщение', canProfiles = true } = {}) {
   const me = getSession().me;
-  ctx.render(`<div class="chat">${head}${extraTop}<div class="pin" id="pin" hidden></div><div class="msgs" id="msgs"></div>
-    ${readOnly ? `<div class="compose ro">${esc(readOnly)}</div>` : `<form class="compose" id="cf" autocomplete="off"><input id="ci" placeholder="${esc(placeholder)}" maxlength="2000" autocomplete="off" enterkeyhint="send"><button type="submit" id="cs" aria-label="Отправить">➤</button></form>`}</div>`, { full: true });
-  const box = document.getElementById('msgs'); let last = 0; const seen = new Set(); const cache = {};
+  const sendIcon = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3.2 11.2 20.5 3.4c.7-.3 1.4.4 1.1 1.1l-7.8 17.3c-.3.7-1.3.6-1.5-.1l-2.2-7.1-7.1-2.2c-.7-.2-.8-1.2-.1-1.5z"/></svg>';
+  ctx.render(`<div class="chat">${head}${extraTop}<div class="pin" id="pin" hidden></div><div class="msgs" id="msgs" role="log" aria-label="Сообщения"></div>
+    ${readOnly ? `<div class="compose ro">${esc(readOnly)}</div>` : `<form class="compose" id="cf" autocomplete="off"><input id="ci" placeholder="${esc(placeholder)}" maxlength="2000" autocomplete="off" enterkeyhint="send"><button type="submit" id="cs" aria-label="Отправить">${sendIcon}</button></form>`}</div>`, { full: true });
+  const box = document.getElementById('msgs'); let last = 0, lastDay = ''; const seen = new Set(); const cache = {};
+  const dayOf = (at) => new Date(at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
   const add = (list) => {
     const near = box.scrollHeight - box.scrollTop - box.clientHeight < 120;
     for (const m of list) {
       if (seen.has(m.id)) continue; seen.add(m.id); last = Math.max(last, m.id); cache[m.id] = m;
+      const day = dayOf(m.at);
+      if (day !== lastDay) { lastDay = day; const sep = document.createElement('div'); sep.className = 'mday'; sep.textContent = day; box.appendChild(sep); }
       const d = document.createElement('div'); d.className = 'm' + (m.user_id === me ? ' me' : ''); d.dataset.act = 'msg'; d.dataset.id = m.id;
       const who = m.user_id === me ? 'Вы' : m.role === 'support' || m.role === 'user' || (m.role !== 'owner' && !canProfiles) ? esc(m.name) : `<span class="wlink" data-act="uprof" data-id="${m.user_id}" data-r="${m.role}" role="link">${esc(m.name)}</span>`;
-      d.innerHTML = `<div class="who ${m.role}">${who}<span class="rt ${m.role}">${ROLE_LABEL[m.role] || 'Исполнитель'}</span></div>${esc(m.text)}<div class="t">${hhmm(m.at)}</div>`;
+      d.innerHTML = `<div class="who ${m.role}">${who}<span class="rt ${m.role}">${ROLE_LABEL[m.role] || 'Исполнитель'}</span></div><div class="mt">${esc(m.text)}</div><div class="t">${hhmm(m.at)}</div>`;
       box.appendChild(d);
     }
     if (list.length && (near || last === list[list.length - 1].id)) box.scrollTop = box.scrollHeight;
   };
   ctx.acts.uprof = (el) => go(el.dataset.r === 'owner' ? '#/w/contractor/' + el.dataset.id : '#/c/worker/' + el.dataset.id);
-  const pinBar = (list) => { const p = list.find((m) => m.pinned); const el = document.getElementById('pin'); if (el) { el.hidden = !p; if (p) el.textContent = '📌 ' + p.text; } };
+  const pinBar = (list) => { const p = list.find((m) => m.pinned); const el = document.getElementById('pin'); if (el) { el.hidden = !p; if (p) el.innerHTML = `<b>Закреплено</b><span>${esc(p.text)}</span>`; } };
   const chatLink = scope.startsWith('shift:') ? '#/team/' + scope.slice(6) : scope.startsWith('support:') ? '#/support' : '#/chat/' + scope.slice(3);
   const seenChat = () => api.markRead(chatLink).then(() => refreshMe()).catch(() => {});
   seenChat();
@@ -340,9 +344,12 @@ async function chatView(ctx, scope, head, { canPin = false, extraTop = '', readO
   const syncPin = async () => { const p = await api.messages(scope, 0, 'pin'); Object.values(cache).forEach((x) => (x.pinned = false)); p.forEach((x) => { (cache[x.id] = cache[x.id] || x).pinned = true; }); pinBar(all()); };
   const team = scope.startsWith('shift:');
   if (team) await syncPin().catch(() => pinBar(all())); else pinBar(all());
+  let pinEvery = 0;
   ctx.poll = async () => {
     const l = await api.messages(scope, last), incoming = l.some((m) => !seen.has(m.id) && m.user_id !== me);
-    add(l); if (l.length) seenChat(); if (incoming) notifyFeel(); if (team) await syncPin();
+    add(l); if (l.length) seenChat(); if (incoming) notifyFeel();
+    // закреп меняется редко: не спрашивать его на каждом опросе, если новых сообщений нет
+    if (team && (l.length || ++pinEvery % 6 === 0)) await syncPin();
   };
   // Отправка: кнопка, Enter и клавиша «Отправить» на телефоне идут через submit формы.
   // На телефоне касание кнопки обрабатываем сразу (touchstart) и не даём полю потерять фокус:
@@ -351,7 +358,7 @@ async function chatView(ctx, scope, head, { canPin = false, extraTop = '', readO
   const send = readOnly ? null : async () => {
     const text = input.value.trim(); if (!text) return;
     input.value = '';
-    const tmp = document.createElement('div'); tmp.className = 'm me sending'; tmp.innerHTML = `${esc(text)}<div class="t">отправка…</div>`; box.appendChild(tmp); box.scrollTop = box.scrollHeight;
+    const tmp = document.createElement('div'); tmp.className = 'm me sending'; tmp.innerHTML = `<div class="mt">${esc(text)}</div><div class="t">отправка…</div>`; box.appendChild(tmp); box.scrollTop = box.scrollHeight;
     try { const m = await api.sendMessage(scope, text, uid()); tmp.remove(); add([m]); track('message_sent', { scope: scope.split(':')[0] }); }
     catch (e) { tmp.remove(); if (!input.value) input.value = text; toast(errMsg(e), 'err'); }
   };

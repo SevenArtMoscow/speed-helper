@@ -120,8 +120,12 @@ async function route() {
   }
 }
 
+let tickN = 0;
 async function tick() {
   if (document.hidden || !S.user) return;
+  // открытый чат обновляется каждые 4 с; остальные экраны — вдвое реже, чтобы не дёргать сервер вхолостую
+  const liveChat = /^#\/(chat\/|team\/|support)/.test(location.hash);
+  if (!liveChat && ++tickN % 2) return;
   try {
     const u = await api.me(), was = unreadOf(S.user, S.role), now = unreadOf(u, S.role);
     S.user = u; if (now !== was) setBell(); if (now > was) notifyFeel();
