@@ -18,7 +18,7 @@ const needAdmin = () => { if (S.user.is_admin) return false; go('#/'); return tr
 async function home(ctx) {
   if (needAdmin()) return;
   const s = await api.adminStats();
-  const tiles = [['Заходили за сутки', s.active_24h], ['Открытые смены', s.open_shifts], ['Пользователи', s.users], ['Отклики', s.applications]];
+  const tiles = [['Заходили за сутки', s.active_24h], ['Новые за сутки', s.new_1d ?? 0], ['Открытые смены', s.open_shifts], ['Ждут решения', s.pending_applications ?? 0], ['Пользователи', s.users], ['Смен за сутки', s.shifts_1d ?? 0], ['Сообщений за сутки', s.messages_1d ?? 0], ['Завершено смен', s.completed_shifts ?? 0]];
   const attention = [
     s.reports_new && row({ act: 'go', id: 'reports', ic: 'info', title: `Новые жалобы: ${s.reports_new}`, sub: 'Разберите их в разделе «Жалобы»', tone: 'warn' }),
     s.errors_24h && `<div class="arow static warn"><span class="aic">${ICON.info}</span><span class="atx"><b>Ошибки в приложении за сутки: ${s.errors_24h}</b><span>Подробности — в журнале сервера, их смотрит разработчик</span></span></div>`,
@@ -26,7 +26,7 @@ async function home(ctx) {
   const sections = [
     row({ act: 'go', id: 'bot', ic: 'bell', title: 'Рассылки и трафик бота', sub: 'Написать пользователям, посмотреть, кто заходит' }),
     row({ act: 'go', id: 'users', ic: 'users', title: 'Пользователи', sub: `${s.workers} ${plural(s.workers, 'исполнитель', 'исполнителя', 'исполнителей')} · ${s.contractors} ${plural(s.contractors, 'подрядчик', 'подрядчика', 'подрядчиков')}`, right: s.users }),
-    row({ act: 'go', id: 'shifts', ic: 'shifts', title: 'Смены', sub: 'Найти и скрыть объявление', right: s.shifts }),
+    row({ act: 'go', id: 'shifts', ic: 'shifts', title: 'Смены', sub: `Открытых ${s.open_shifts}${s.full_shifts ? ` · набраны ${s.full_shifts}` : ''} · ждут решения ${s.pending_applications ?? 0}`, right: s.shifts }),
     row({ act: 'go', id: 'reports', ic: 'info', title: 'Жалобы', sub: s.reports_new ? `Новых: ${s.reports_new}` : 'Новых нет', right: s.reports_new ? `<span class="abadge">${s.reports_new}</span>` : '' }),
     row({ act: 'go', id: 'cats', ic: 'work', title: 'Категории работ', sub: 'Названия и видимость' }),
     row({ act: 'go', id: 'audit', ic: 'clock', title: 'Журнал действий', sub: 'Кто что делал в приложении' }),
@@ -52,17 +52,17 @@ async function section(ctx, key) {
 // ----- пользователи: поиск, фильтр, действия в карточке -----
 async function usersSection(ctx, body) {
   let all = await api.adminUsers(), q = '', f = 'all';
-  const F = [['all', 'Все', (u) => !u.is_fake], ['worker', 'Исполнители', (u) => !u.is_fake && u.roles.includes('worker')], ['contractor', 'Подрядчики', (u) => !u.is_fake && u.roles.includes('contractor')], ['blocked', 'Заблокированы', (u) => u.blocked], ['fake', 'Тестовые', (u) => u.is_fake]];
-  const match = (u) => !q || [u.name, u.first_name, u.username && '@' + u.username, String(u.tg_id)].some((v) => v && String(v).toLowerCase().includes(q));
-  const badges = (u) => [u.is_admin && '<span class="tag y">админ</span>', u.blocked && '<span class="tag r">заблокирован</span>', u.verified && '<span class="tag g">проверен</span>', u.pro && '<span class="tag y">PRO</span>', u.is_fake && '<span class="tag">тест</span>'].filter(Boolean).join(' ');
+  const F = [['all', 'Все', (u) => !u.is_fake && !u.deleted_at], ['worker', 'Исполнители', (u) => !u.is_fake && !u.deleted_at && u.roles.includes('worker')], ['contractor', 'Подрядчики', (u) => !u.is_fake && !u.deleted_at && u.roles.includes('contractor')], ['blocked', 'Заблокированы', (u) => u.blocked], ['gone', 'Удалённые', (u) => !!u.deleted_at], ['fake', 'Тестовые', (u) => u.is_fake]];
+  const match = (u) => !q || [u.name, u.first_name, u.city, u.company, u.username && '@' + u.username, String(u.tg_id)].some((v) => v && String(v).toLowerCase().includes(q));
+  const badges = (u) => [u.is_admin && '<span class="tag y">админ</span>', u.is_support && '<span class="tag b">поддержка</span>', u.deleted_at && '<span class="tag">удалён</span>', u.blocked && '<span class="tag r">заблокирован</span>', u.verified && '<span class="tag g">проверен</span>', u.pro && '<span class="tag y">PRO</span>', u.is_fake && '<span class="tag">тест</span>'].filter(Boolean).join(' ');
   const draw = () => {
     const l = all.filter(F.find((x) => x[0] === f)[2]).filter(match);
     document.getElementById('alist').innerHTML = list(l.slice(0, 200).map((u) => row({ act: 'user', id: u.id, av: avatar(null, u.name, 'sm'), title: `${esc(u.name || 'Без имени')} ${badges(u)}`,
-      sub: [u.roles.map((r) => ROLE[r] || r).join(', ') || 'не выбрал роль', u.username && '@' + esc(u.username)].filter(Boolean).join(' · ') })), q ? 'Никого не нашли' : 'Пусто')
+      sub: [u.roles.map((r) => ROLE[r] || r).join(', ') || 'не выбрал роль', u.city, u.apps ? `${u.apps} откл.` : '', u.shifts_owned ? `${u.shifts_owned} смен` : '', u.last_seen ? timeAgo(u.last_seen) : ''].filter(Boolean).join(' · ') })), q ? 'Никого не нашли' : 'Пусто')
       + (l.length > 200 ? `<p class="mut sm">Показаны первые 200 из ${l.length}. Уточните поиск.</p>` : '');
     document.getElementById('achips').innerHTML = chips(F.filter(([k, , fn]) => k === 'all' || all.some(fn)).map(([k, t, fn]) => [k, t, all.filter(fn).length]), f);
   };
-  body.innerHTML = `${search('Имя, @ник или Telegram ID')}<div id="achips"></div><div id="alist"></div>`;
+  body.innerHTML = `${search('Имя, город, компания, @ник или Telegram ID')}<div id="achips"></div><div id="alist"></div>`;
   draw();
   document.getElementById('aq').oninput = (e) => { q = e.target.value.trim().toLowerCase(); draw(); };
   ctx.acts.f = (el) => { f = el.dataset.f; draw(); };
@@ -70,17 +70,21 @@ async function usersSection(ctx, body) {
   ctx.acts.user = (el) => {
     const u = all.find((x) => x.id === Number(el.dataset.id)); if (!u) return;
     const acts = [
+      u.roles.includes('worker') && '<button class="btn block" data-a="asworker">Открыть анкету исполнителя</button>',
+      u.roles.includes('contractor') && '<button class="btn block" data-a="ascontractor">Открыть страницу подрядчика</button>',
       '<button class="btn block" data-a="consents">Согласия и документы</button>',
       u.roles.includes('contractor') && `<button class="btn block ${u.verified ? '' : 'pri'}" data-a="verify">${u.verified ? 'Снять «Проверенный подрядчик»' : 'Выдать «Проверенный подрядчик»'}</button>`,
       CONFIG.PRO_ENABLED && `<button class="btn block" data-a="pro">${u.pro ? 'Снять PRO' : 'Выдать PRO на 30 дней'}</button>`,
       !u.is_admin && `<button class="btn block ${u.blocked ? '' : 'danger'}" data-a="block">${u.blocked ? 'Разблокировать' : 'Заблокировать'}</button>`,
     ].filter(Boolean).join('');
     const s = sheet(`<div class="row">${avatar(null, u.name)}<div class="grow"><h3 style="margin:0">${esc(u.name || 'Без имени')}</h3><div class="sm">${badges(u)}</div></div></div>
-      <div class="akv"><span>Роли</span><b>${esc(u.roles.map((r) => ROLE[r] || r).join(', ') || 'не выбрал')}</b><span>Telegram</span><b>${u.username ? '@' + esc(u.username) + ' · ' : ''}${esc(u.tg_id)}</b><span>Регистрация</span><b>${fmtDate(u.created_at)}</b><span>Номер</span><b>${u.phone_verified ? 'подтверждён' : 'не подтверждён'}</b></div>
+      <div class="akv"><span>Роли</span><b>${esc(u.roles.map((r) => ROLE[r] || r).join(', ') || 'не выбрал')}</b><span>Город</span><b>${esc(u.city || '—')}</b>${u.company ? `<span>Компания</span><b>${esc(u.company)}</b>` : ''}${u.age ? `<span>Возраст</span><b>${u.age}</b>` : ''}<span>Telegram</span><b>${u.username ? '@' + esc(u.username) + ' · ' : ''}${esc(u.tg_id)}</b><span>Регистрация</span><b>${fmtDate(u.created_at)}</b><span>Был в приложении</span><b>${u.last_seen ? timeAgo(u.last_seen) : 'не заходил'}</b><span>Как исполнитель</span><b>${u.apps || 0} ${plural(u.apps || 0, 'отклик', 'отклика', 'откликов')}</b><span>Как подрядчик</span><b>${u.shifts_owned || 0} ${plural(u.shifts_owned || 0, 'смена', 'смены', 'смен')}</b><span>Номер</span><b>${u.phone_verified ? 'подтверждён' : 'не подтверждён'}</b></div>
       <div class="aacts">${acts}</div>`);
     s.el.onclick = async (e) => {
       const b = e.target.closest('[data-a]'); if (!b) return;
       try {
+        if (b.dataset.a === 'asworker') { s.close(); return go('#/c/worker/' + u.id); }
+        if (b.dataset.a === 'ascontractor') { s.close(); return go('#/w/contractor/' + u.id); }
         if (b.dataset.a === 'consents') { s.close(); return consents(u); }
         if (b.dataset.a === 'verify') { await api.adminVerify(u.id, !u.verified); toast(u.verified ? 'Статус «Проверенный» снят' : 'Статус «Проверенный подрядчик» выдан', 'ok'); }
         if (b.dataset.a === 'pro') { if (u.pro) await api.adminRevokePro(u.id); else await api.adminGrantPro(u.id, 30); toast(u.pro ? 'PRO снята' : 'PRO выдана на 30 дней', 'ok'); }
@@ -103,12 +107,12 @@ async function consents(u) {
 // ----- смены: поиск, фильтр, скрыть объявление -----
 async function shiftsSection(ctx, body) {
   let all = await api.adminShifts(), q = '', f = 'open';
-  const F = [['open', 'Открытые', (s) => ['open', 'full'].includes(s.status) && !s.hidden], ['hidden', 'Скрытые', (s) => s.hidden], ['done', 'Завершённые', (s) => s.status === 'completed'], ['all', 'Все', () => true]];
+  const F = [['open', 'Открытые', (s) => ['open', 'full'].includes(s.status) && !s.hidden], ['wait', 'Есть отклики', (s) => (s.pending_count || 0) > 0], ['hidden', 'Скрытые', (s) => s.hidden], ['done', 'Завершённые', (s) => s.status === 'completed'], ['all', 'Все', () => true]];
   const match = (s) => !q || [shiftText(s), s.address, s.contractor?.name, s.contractor?.company, String(s.id)].some((v) => v && String(v).toLowerCase().includes(q));
   const draw = () => {
     const l = all.filter(F.find((x) => x[0] === f)[2]).filter(match);
     document.getElementById('alist').innerHTML = list(l.map((s) => row({ act: 'shift', id: s.id, title: `<span class="clamp2">${esc(shiftText(s))}</span>`,
-      sub: `${esc(dateLabel(s.date))} · ${esc(payLabel(s))} · откликов ${s.application_count ?? 0} · пропусков ${s.skip_count ?? 0} · ${esc(s.contractor?.company || s.contractor?.name || '')}`, right: s.hidden ? '<span class="tag r">скрыта</span>' : statusTag(s.status) })), q ? 'Ничего не нашли' : 'Пусто');
+      sub: `${esc(dateLabel(s.date))} · ${esc(payLabel(s))} · ждут ${s.pending_count ?? 0} · приняты ${s.accepted_apps ?? s.accepted_count ?? 0} · скип ${s.skip_count ?? 0} · ${esc(s.contractor?.company || s.contractor?.name || '')}`, right: s.hidden ? '<span class="tag r">скрыта</span>' : statusTag(s.status) })), q ? 'Ничего не нашли' : 'Пусто');
     document.getElementById('achips').innerHTML = chips(F.map(([k, t, fn]) => [k, t, all.filter(fn).length]), f);
   };
   body.innerHTML = `${search('Текст, адрес, подрядчик или номер')}<div id="achips"></div><div id="alist"></div>`;
@@ -118,11 +122,13 @@ async function shiftsSection(ctx, body) {
   ctx.acts.shift = (el) => {
     const s = all.find((x) => x.id === Number(el.dataset.id)); if (!s) return;
     const sh = sheet(`<div class="row sp" style="gap:10px;align-items:flex-start"><h3 class="sh-full" style="margin:0">${esc(shiftText(s))}</h3>${s.hidden ? '<span class="tag r">скрыта</span>' : statusTag(s.status)}</div>
-      <div class="akv"><span>Подрядчик</span><b>${esc(s.contractor?.company || s.contractor?.name || '')}</b><span>Когда</span><b>${esc(dateLabel(s.date))} · ${esc(timeRange(s))}</b><span>Оплата</span><b>${esc(payLabel(s))} · ${esc(payoutLabel(s))}</b><span>Адрес</span><b>${esc(s.address)}</b><span>Люди</span><b>${s.accepted_count} из ${s.people}</b><span>Отклики</span><b>${s.application_count ?? 0}</b><span>Скипы</span><b>${s.skip_count ?? 0}</b><span>Номер</span><b>${s.id}</b></div>
-      <div class="aacts"><button class="btn block ${s.hidden ? 'pri' : 'danger'}" data-a="hide">${s.hidden ? 'Снова показать в ленте' : 'Скрыть объявление'}</button><button class="btn block" data-a="open">Открыть смену</button></div>`);
+      <div class="akv"><span>Подрядчик</span><b>${esc(s.contractor?.company || s.contractor?.name || '')}</b><span>Когда</span><b>${esc(dateLabel(s.date))} · ${esc(timeRange(s))}</b><span>Оплата</span><b>${esc(payLabel(s))} · ${esc(payoutLabel(s))}</b><span>Адрес</span><b>${esc(s.address)}</b><span>Люди</span><b>${s.accepted_count} из ${s.people}</b><span>Ждут решения</span><b>${s.pending_count ?? 0}</b><span>Приняты</span><b>${s.accepted_apps ?? 0}</b><span>Отклонены</span><b>${s.rejected_count ?? 0}</b><span>Всего откликов</span><b>${s.application_count ?? 0}</b><span>Скипы</span><b>${s.skip_count ?? 0}</b><span>Номер</span><b>${s.id}</b></div>
+      ${s.description ? `<p class="atxt">${esc(shiftText(s))}</p>` : ''}
+      <div class="aacts"><button class="btn block ${s.hidden ? 'pri' : 'danger'}" data-a="hide">${s.hidden ? 'Снова показать в ленте' : 'Скрыть объявление'}</button><button class="btn block" data-a="open">Открыть смену</button><button class="btn block" data-a="owner">Страница подрядчика</button></div>`);
     sh.el.onclick = async (e) => {
       const b = e.target.closest('[data-a]'); if (!b) return;
       if (b.dataset.a === 'open') { sh.close(); return go('#/w/shift/' + s.id); }
+      if (b.dataset.a === 'owner') { sh.close(); return go('#/w/contractor/' + s.contractor_id); }
       try { await api.adminHideShift(s.id, !s.hidden); } catch (err) { return toast(errMsg(err), 'err'); }
       toast(s.hidden ? 'Объявление снова видно' : 'Объявление скрыто', 'ok'); sh.close(); all = await api.adminShifts(); draw();
     };
@@ -139,11 +145,12 @@ async function reportsSection(ctx, body) {
     const l = all.filter(F.find((x) => x[0] === f)[2]);
     body.innerHTML = chips(F.map(([k, t, fn]) => [k, t, all.filter(fn).length]), f) + (l.length ? l.map((r) => `<div class="card acard"><div class="row sp"><b>${TARGET[r.target_type] || esc(r.target_type)} №${r.target_id}</b><span class="tag ${ST[r.status]?.[1] || ''}">${ST[r.status]?.[0] || esc(r.status)}</span></div>
       <p class="atxt">${esc(r.reason)}</p><div class="mut sm">${esc(r.reporter_name || 'Пользователь ' + r.reporter)} · ${timeAgo(r.at)}</div>
-      <div class="row gap wrap" style="margin-top:10px">${r.target_type === 'shift' ? `<button class="btn sm" data-act="openShift" data-id="${r.target_id}">Открыть смену</button>` : ''}${['in_progress', 'resolved', 'rejected'].filter((st) => st !== r.status).map((st) => `<button class="btn sm ${st === 'resolved' ? 'pri' : ''}" data-act="rep" data-id="${r.id}" data-s="${st}">${{ in_progress: 'В работу', resolved: 'Обработана', rejected: 'Отклонить' }[st]}</button>`).join('')}</div></div>`).join('') : `<p class="mut aempty">${f === 'new' ? 'Новых жалоб нет' : 'Пусто'}</p>`);
+      <div class="row gap wrap" style="margin-top:10px">${r.target_type === 'shift' ? `<button class="btn sm" data-act="openShift" data-id="${r.target_id}">Открыть смену</button>` : ''}${r.target_type === 'worker' ? `<button class="btn sm" data-act="openUser" data-id="${r.target_id}" data-r="worker">Анкета</button>` : ''}${r.target_type === 'contractor' ? `<button class="btn sm" data-act="openUser" data-id="${r.target_id}" data-r="contractor">Подрядчик</button>` : ''}${['in_progress', 'resolved', 'rejected'].filter((st) => st !== r.status).map((st) => `<button class="btn sm ${st === 'resolved' ? 'pri' : ''}" data-act="rep" data-id="${r.id}" data-s="${st}">${{ in_progress: 'В работу', resolved: 'Обработана', rejected: 'Отклонить' }[st]}</button>`).join('')}</div></div>`).join('') : `<p class="mut aempty">${f === 'new' ? 'Новых жалоб нет' : 'Пусто'}</p>`);
   };
   draw();
   ctx.acts.f = (el) => { f = el.dataset.f; draw(); };
   ctx.acts.openShift = (el) => go('#/w/shift/' + el.dataset.id);
+  ctx.acts.openUser = (el) => go((el.dataset.r === 'contractor' ? '#/w/contractor/' : '#/c/worker/') + el.dataset.id);
   ctx.acts.rep = async (el) => { await api.adminResolveReport(Number(el.dataset.id), el.dataset.s); toast('Статус жалобы обновлён', 'ok'); all = await api.adminReports(); draw(); };
 }
 

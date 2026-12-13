@@ -224,7 +224,8 @@ test('API: полный сценарий', { timeout: 180000 }, async (t) => {
 
   // ----- админка -----
   await no('adminStats не админ', W1.call('adminStats'), 'forbidden');
-  await ok('adminStats', A.call('adminStats'), (b) => b.users >= 7);
+  await ok('adminStats', A.call('adminStats'), (b) => b.users >= 7 && typeof b.pending_applications === 'number' && typeof b.new_1d === 'number' && typeof b.messages_1d === 'number');
+  await ok('adminUsers: город и счётчики', A.call('adminUsers'), (b) => { const u = b.find((x) => x.id === W1.id); return u && typeof u.apps === 'number' && typeof u.shifts_owned === 'number' && 'city' in u; });
   const users = await ok('adminUsers', A.call('adminUsers'), (b) => b.length >= 7);
   await ok('adminBlock W3', A.call('adminBlock', W3.id, true));
   const blocked = await W3.call('me'); blocked.status === 401 && blocked.body.hint === 'blocked' ? pass++ : (fail++, bugs.push('заблокированный не получил отказ: ' + JSON.stringify(blocked)));

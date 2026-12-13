@@ -594,9 +594,11 @@ const API = {
   adminStats(me) {
     admin(me);
     const day = now() - 864e5;
-    return { users: db.users.length, workers: Object.keys(db.workers).length, contractors: Object.keys(db.contractors).length, shifts: db.shifts.length, open_shifts: db.shifts.filter((s) => s.status === 'open').length,
-      applications: db.applications.length, accepted: db.applications.filter((a) => ['accepted', 'completed'].includes(a.status)).length, completed_shifts: db.shifts.filter((s) => s.status === 'completed').length,
-      reports_new: db.reports.filter((r) => r.status === 'new').length, active_24h: new Set(db.events.filter((e) => e.at > day).map((e) => e.user_id)).size, errors_24h: db.events.filter((e) => e.event === 'error' && e.at > day).length };
+    return { users: db.users.length, workers: Object.keys(db.workers).length, contractors: Object.keys(db.contractors).length, shifts: db.shifts.length, open_shifts: db.shifts.filter((s) => s.status === 'open' && !s.hidden).length,
+      full_shifts: db.shifts.filter((s) => s.status === 'full').length,
+      applications: db.applications.length, pending_applications: db.applications.filter((a) => a.status === 'pending').length, accepted: db.applications.filter((a) => ['accepted', 'completed'].includes(a.status)).length, completed_shifts: db.shifts.filter((s) => s.status === 'completed').length,
+      reports_new: db.reports.filter((r) => r.status === 'new').length, active_24h: new Set(db.events.filter((e) => e.at > day).map((e) => e.user_id)).size, errors_24h: db.events.filter((e) => e.event === 'error' && e.at > day).length,
+      new_1d: db.users.filter((u) => u.created_at > day).length, new_7d: db.users.filter((u) => u.created_at > now() - 7 * 864e5).length, shifts_1d: db.shifts.filter((s) => s.created_at > day).length, messages_1d: (db.messages || []).filter((m) => m.at > day).length };
   },
   // вкладка «Бот»: в локальном режиме Telegram нет, поэтому сообщения сразу считаются доставленными
   adminBotStats(me) {
@@ -628,10 +630,10 @@ const API = {
     return (db.broadcasts || []).slice().reverse().map((b) => { const l = db.notifications.filter((n) => n.broadcast_id === b.id); return { id: b.id, at: b.at, audience: b.audience, text: b.text, recipients: b.recipients, author: (db.contractors[b.author] || db.workers[b.author] || {}).name || 'Админ', cancelled: b.cancelled, cancelled_count: 0, queued: 0, delivered: l.length, unreachable: 0, skipped: 0, unknown: 0, read: l.filter((n) => n.read).length }; });
   },
   adminCancelBroadcast(me, bid) { admin(me); const b = (db.broadcasts || []).find((x) => x.id === bid); if (!b) fail('not_found', 'Рассылка не найдена'); b.cancelled = true; return { stopped: 0 }; },
-  adminUsers(me) { admin(me); return db.users.map((u) => ({ ...u, name: (db.workers[u.id] || db.contractors[u.id] || {}).name || u.first_name, verified: !!db.contractors[u.id]?.verified })).reverse(); },
+  adminUsers(me) { admin(me); return db.users.map((u) => { const w = db.workers[u.id], c = db.contractors[u.id], seen = db.events.filter((e) => e.user_id === u.id).map((e) => e.at); return { ...u, name: (w || c || {}).name || u.first_name, verified: !!c?.verified, city: (w || c || {}).city, company: c?.company, age: w?.age, apps: db.applications.filter((a) => a.worker_id === u.id).length, shifts_owned: db.shifts.filter((s) => s.contractor_id === u.id).length, last_seen: seen.length ? Math.max(...seen) : null }; }).reverse(); },
   adminBlock(me, userId, blocked) { admin(me); const u = db.users.find((x) => x.id === userId); if (!u) fail('not_found'); if (u.is_admin) fail('forbidden'); u.blocked = !!blocked; audit(me, 'user.block', { userId, blocked }); return u; },
   adminVerify(me, cid, v) { admin(me); if (!db.contractors[cid]) fail('not_found'); db.contractors[cid].verified = !!v; audit(me, 'contractor.verify', { cid, v }); return true; },
-  adminShifts(me) { admin(me); return db.shifts.map((s) => ({ ...shiftView(s, null, null), application_count: db.applications.filter((a) => a.shift_id === s.id).length, skip_count: db.skips.filter((k) => k.shift_id === s.id).length })).reverse(); },
+  adminShifts(me) { admin(me); return db.shifts.map((s) => ({ ...shiftView(s, null, null), application_count: db.applications.filter((a) => a.shift_id === s.id).length, pending_count: db.applications.filter((a) => a.shift_id === s.id && a.status === 'pending').length, accepted_apps: db.applications.filter((a) => a.shift_id === s.id && ['accepted', 'completed'].includes(a.status)).length, rejected_count: db.applications.filter((a) => a.shift_id === s.id && a.status === 'rejected').length, skip_count: db.skips.filter((k) => k.shift_id === s.id).length })).reverse(); },
   adminHideShift(me, sid, hidden) { admin(me); const s = shiftOr404(sid); s.hidden = !!hidden; audit(me, 'shift.hide', { sid, hidden }); return true; },
   adminReports(me) { admin(me); return db.reports.map((r) => ({ ...r, reporter_name: (db.workers[r.reporter] || db.contractors[r.reporter] || {}).name })).reverse(); },
   adminResolveReport(me, rid, status) { admin(me); const r = db.reports.find((x) => x.id === rid); if (!r) fail('not_found'); r.status = status; audit(me, 'report.' + status, { rid }); return r; },
