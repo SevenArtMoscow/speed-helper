@@ -4,7 +4,7 @@
 import { api } from './api.js';
 import { CONFIG } from './config.js';
 import { S, go, toast, errMsg, confirmBox, sheet, pageHead, statusTag, validate, avatar, ICON, toggle } from './ui.js';
-import { esc, dateLabel, dateLong, timeAgo, payLabel, plural, shiftText, payoutLabel, timeRange } from './util.js';
+import { esc, dateLabel, dateLong, timeAgo, payLabel, plural, shiftText, payoutLabel, timeRange, hhmm } from './util.js';
 
 const fmtDate = (v) => (v ? new Date(v).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long', year: 'numeric' }) : '—');
 const ROLE = { worker: 'исполнитель', contractor: 'подрядчик' };
@@ -24,6 +24,7 @@ async function home(ctx) {
     s.errors_24h && `<div class="arow static warn"><span class="aic">${ICON.info}</span><span class="atx"><b>Ошибки в приложении за сутки: ${s.errors_24h}</b><span>Подробности — в журнале сервера, их смотрит разработчик</span></span></div>`,
   ].filter(Boolean);
   const sections = [
+    row({ act: 'go', id: 'preview', ic: 'chats', title: 'Посмотреть чат', sub: 'Пример на экране. Никому ничего не отправляется' }),
     row({ act: 'go', id: 'bot', ic: 'bell', title: 'Рассылки и трафик бота', sub: 'Написать пользователям, посмотреть, кто заходит' }),
     row({ act: 'go', id: 'users', ic: 'users', title: 'Пользователи', sub: `${s.workers} ${plural(s.workers, 'исполнитель', 'исполнителя', 'исполнителей')} · ${s.contractors} ${plural(s.contractors, 'подрядчик', 'подрядчика', 'подрядчиков')}`, right: s.users }),
     row({ act: 'go', id: 'shifts', ic: 'shifts', title: 'Смены', sub: `Открытых ${s.open_shifts}${s.full_shifts ? ` · набраны ${s.full_shifts}` : ''} · ждут решения ${s.pending_applications ?? 0}`, right: s.shifts }),
@@ -262,4 +263,57 @@ async function botSection(ctx, body) {
   };
 }
 
-export const adminRoutes = [[/^#\/admin$/, home], [/^#\/admin\/(bot|users|shifts|reports|cats|audit)$/, section]];
+// Пример чата только для админа: сообщения живут на экране и на сервер не уходят.
+const ROLE_LABEL = { owner: 'Подрядчик', senior: 'Админ чата', worker: 'Исполнитель' };
+const SEND_ICON = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="currentColor" d="M3.2 11.2 20.5 3.4c.7-.3 1.4.4 1.1 1.1l-7.8 17.3c-.3.7-1.3.6-1.5-.1l-2.2-7.1-7.1-2.2c-.7-.2-.8-1.2-.1-1.5z"/></svg>';
+function preview(ctx) {
+  if (needAdmin()) return;
+  let kind = 'dm';
+  const yest = Date.now() - 864e5, today = Date.now();
+  const samples = {
+    dm: [
+      { id: 1, at: yest, user_id: 2, role: 'worker', name: 'Анна', text: 'Здравствуйте, могу выйти завтра к десяти.' },
+      { id: 2, at: yest + 8 * 6e4, user_id: 0, role: 'owner', name: 'Вы', text: 'Добрый день. Был опыт на складе?' },
+      { id: 3, at: today - 20 * 6e4, user_id: 2, role: 'worker', name: 'Анна', text: 'Да, два года грузила паллеты. Могу приехать раньше.' },
+      { id: 4, at: today - 12 * 6e4, user_id: 0, role: 'owner', name: 'Вы', text: 'Хорошо, жду у ворот к 9:40.' },
+    ],
+    team: [
+      { id: 1, at: today - 40 * 6e4, user_id: 0, role: 'owner', name: 'Вы', text: 'Сбор у ворот в 9:40. Пропуск на охране.', pinned: true },
+      { id: 2, at: today - 30 * 6e4, user_id: 3, role: 'senior', name: 'Игорь', text: 'Я уже на месте, встречу остальных.' },
+      { id: 3, at: today - 18 * 6e4, user_id: 2, role: 'worker', name: 'Анна', text: 'Еду, буду вовремя.' },
+      { id: 4, at: today - 6 * 6e4, user_id: 4, role: 'worker', name: 'Максим', text: 'Можно на пять минут позже? Автобус задерживается.' },
+    ],
+  };
+  const draw = () => {
+    const head = kind === 'dm'
+      ? `<div style="padding:0 12px">${pageHead('Анна · исполнитель')}</div><div class="card" style="margin:0 12px 6px;flex:none"><div class="row sp"><div class="grow"><b>Разгрузка фуры</b><div class="mut sm">завтра · 10:00–18:00 · 2 500 ₽</div></div>${statusTag('pending')}</div><span class="g sm" data-act="fake" style="display:inline-block;margin-top:8px">Профиль: Анна · исполнитель ›</span></div>`
+      : `<div style="padding:0 12px">${pageHead('Разгрузка фуры')}<div class="row sp sm" style="margin-bottom:4px"><span>2 / 4 чел.</span><span class="row gap"><span class="g" data-act="fake">Отклики ›</span><span class="g" data-act="fake">Участники ›</span></span></div><div class="bar" style="margin-bottom:8px"><i style="width:50%"></i></div></div>`;
+    const pin = kind === 'team' ? '<div class="pin"><b>Закреплено</b><span>Сбор у ворот в 9:40. Пропуск на охране.</span></div>' : '<div class="pin" hidden></div>';
+    ctx.render(`<div class="chat">${head}<div class="tabsx" style="padding:0 12px 8px;flex:none"><span class="chip ${kind === 'dm' ? 'on' : ''}" data-act="kind" data-k="dm">Личный</span><span class="chip ${kind === 'team' ? 'on' : ''}" data-act="kind" data-k="team">Команда</span></div><p class="mut sm" style="margin:0 14px 4px;flex:none">Пример. То, что вы напишете, останется только на этом экране.</p>${pin}<div class="msgs" id="msgs" role="log" aria-label="Сообщения"></div><form class="compose" id="cf" autocomplete="off"><input id="ci" placeholder="Сообщение" maxlength="2000" autocomplete="off" enterkeyhint="send"><button type="submit" aria-label="Отправить">${SEND_ICON}</button></form></div>`, { full: true });
+    const box = document.getElementById('msgs');
+    let lastDay = '';
+    const add = (m, mine) => {
+      const day = new Date(m.at).toLocaleDateString('ru-RU', { day: 'numeric', month: 'long' });
+      if (day !== lastDay) { lastDay = day; const sep = document.createElement('div'); sep.className = 'mday'; sep.textContent = day; box.appendChild(sep); }
+      const d = document.createElement('div'); d.className = 'm' + (mine ? ' me' : '');
+      const who = mine ? 'Вы' : esc(m.name);
+      d.innerHTML = `<div class="who ${m.role}">${who}<span class="rt ${m.role}">${ROLE_LABEL[m.role]}</span></div><div class="mt">${esc(m.text)}</div><div class="t">${hhmm(m.at)}</div>`;
+      box.appendChild(d);
+    };
+    samples[kind].forEach((m) => add(m, m.user_id === 0));
+    box.scrollTop = box.scrollHeight;
+    const input = document.getElementById('ci');
+    document.getElementById('cf').onsubmit = (e) => {
+      e.preventDefault();
+      const text = input.value.trim(); if (!text) return;
+      input.value = '';
+      add({ at: Date.now(), role: 'owner', name: 'Вы', text }, true);
+      box.scrollTop = box.scrollHeight;
+    };
+  };
+  draw();
+  ctx.acts.kind = (el) => { kind = el.dataset.k; draw(); };
+  ctx.acts.fake = () => toast('Это пример, настоящей анкеты нет');
+}
+
+export const adminRoutes = [[/^#\/admin$/, home], [/^#\/admin\/preview$/, preview], [/^#\/admin\/(bot|users|shifts|reports|cats|audit)$/, section]];
